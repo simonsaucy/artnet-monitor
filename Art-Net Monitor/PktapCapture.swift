@@ -18,6 +18,12 @@
 
 import Foundation
 
+/// Outcome of launching the capture command.
+nonisolated enum CaptureLaunch: Sendable {
+    case started(pid_t)
+    case failed(String)
+}
+
 nonisolated final class PktapCapture: CaptureSource, @unchecked Sendable {
 
     private let engine: CaptureEngine
@@ -32,8 +38,18 @@ nonisolated final class PktapCapture: CaptureSource, @unchecked Sendable {
 
     var state: CaptureState { stateBox.state }
 
+    /// How the capture command gets launched, given the FIFO path. Production
+    /// uses `elevateWithAppleScript`, which raises one administrator prompt.
+    /// The offline pipeline test swaps in an unprivileged writer so the FIFO,
+    /// poll loop and parser can be exercised without root.
+    var launch: @Sendable (String) -> CaptureLaunch
+
     init(engine: CaptureEngine) {
         self.engine = engine
+        self.launch = { _ in .failed("no launcher configured") }
+        self.launch = { [weak self] path in
+            self?.elevateWithAppleScript(fifoPath: path) ?? .failed("capture went away")
+        }
     }
 
     // MARK: - Lifecycle
@@ -78,8 +94,32 @@ nonisolated final class PktapCapture: CaptureSource, @unchecked Sendable {
         reader.stackSize = 512 * 1024
         reader.start()
 
-        // Elevate on a dedicated serial queue so the password prompt never
-        // blocks the UI. NSAppleScript is used from this one thread only.
+        // Launch on a dedicated serial queue so the password prompt never
+        // blocks the UI.
+        let launcher = launch
+        authQueue.async { [weak self] in
+            guard let self else { return }
+            switch launcher(path) {
+            case .failed(let message):
+                self.fail(message)
+                self.stopFlag.set()
+            case .started(let pid):
+                if pid > 0 {
+                    self.pidBox.set(pid)
+                    self.engine.log("capture: tcpdump running as root, pid \(pid)")
+                } else {
+                    self.engine.log("capture: tcpdump started (no pid reported)")
+                }
+                if case .starting = self.stateBox.state {
+                    self.stateBox.set(.running)
+                }
+            }
+        }
+    }
+
+    /// One administrator prompt, then tcpdump runs as root writing into the FIFO.
+    /// NSAppleScript is only ever used from `authQueue`.
+    private func elevateWithAppleScript(fifoPath path: String) -> CaptureLaunch {
         // Single-quote the FIFO path for the shell (a UUID under
         // NSTemporaryDirectory() never contains a quote), then escape the whole
         // command once for the AppleScript string literal.
@@ -90,36 +130,22 @@ nonisolated final class PktapCapture: CaptureSource, @unchecked Sendable {
             .replacingOccurrences(of: "\"", with: "\\\"")
         let source = "do shell script \"\(literal)\" with administrator privileges"
 
-        authQueue.async { [weak self] in
-            guard let self else { return }
-            var errorInfo: NSDictionary?
-            let script = NSAppleScript(source: source)
-            let result = script?.executeAndReturnError(&errorInfo)
+        var errorInfo: NSDictionary?
+        let script = NSAppleScript(source: source)
+        let result = script?.executeAndReturnError(&errorInfo)
 
-            if let errorInfo {
-                let number = (errorInfo[NSAppleScript.errorNumber] as? Int) ?? 0
-                if number == -128 {
-                    self.fail("Cancelled — capture mode needs an administrator password.")
-                } else {
-                    let message = (errorInfo[NSAppleScript.errorMessage] as? String)
-                        ?? "AppleScript error \(number)"
-                    self.fail("Could not start tcpdump: \(message)")
-                }
-                self.stopFlag.set()
-                return
+        if let errorInfo {
+            let number = (errorInfo[NSAppleScript.errorNumber] as? Int) ?? 0
+            if number == -128 {
+                return .failed("Cancelled — capture mode needs an administrator password.")
             }
-
-            let text = (result?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if let pid = pid_t(text) {
-                self.pidBox.set(pid)
-                self.engine.log("capture: tcpdump running as root, pid \(pid)")
-            } else {
-                self.engine.log("capture: tcpdump started (no pid reported)")
-            }
-            if case .starting = self.stateBox.state {
-                self.stateBox.set(.running)
-            }
+            let message = (errorInfo[NSAppleScript.errorMessage] as? String)
+                ?? "AppleScript error \(number)"
+            return .failed("Could not start tcpdump: \(message)")
         }
+
+        let text = (result?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return .started(pid_t(text) ?? 0)
     }
 
     func stop() {
@@ -202,6 +228,9 @@ nonisolated final class PktapCapture: CaptureSource, @unchecked Sendable {
                 lastPIDCheck = now
                 let pid = pidBox.pid
                 if pid > 0, kill(pid, 0) != 0, errno == ESRCH {
+                    // Drain anything still sitting in the pipe before giving up,
+                    // so the last packets aren't thrown away.
+                    drain(fd: fd, into: &pending, parser: &parser)
                     if !stopFlag.isSet {
                         stateBox.set(.failed("tcpdump stopped unexpectedly."))
                         engine.log("capture: tcpdump (pid \(pid)) exited")
@@ -211,7 +240,28 @@ nonisolated final class PktapCapture: CaptureSource, @unchecked Sendable {
             }
         }
 
+        drain(fd: fd, into: &pending, parser: &parser)
         parser.flush()
+    }
+
+    /// Non-blocking read of whatever is left in the pipe.
+    private func drain(fd: Int32, into pending: inout String,
+                       parser: inout TcpdumpTextParser) {
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        while true {
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            guard poll(&pfd, 1, 0) > 0, pfd.revents & Int16(POLLIN) != 0 else { break }
+            let n = buffer.withUnsafeMutableBytes { raw -> Int in
+                read(fd, raw.baseAddress, raw.count)
+            }
+            guard n > 0 else { break }
+            pending += String(decoding: buffer[0..<n], as: UTF8.self)
+            while let nl = pending.firstIndex(of: "\n") {
+                let line = String(pending[pending.startIndex..<nl])
+                pending = String(pending[pending.index(after: nl)...])
+                parser.feed(line) {}
+            }
+        }
     }
 }
 

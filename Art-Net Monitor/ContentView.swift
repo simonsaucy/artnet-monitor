@@ -43,7 +43,7 @@ struct ContentView: View {
         .onAppear {
             guard !didRunLaunchAction else { return }
             didRunLaunchAction = true
-            store.startIfConfiguredForLaunch()
+            store.prepare()
         }
     }
 
@@ -163,8 +163,9 @@ struct ContentView: View {
                   tint: store.webClients > 0 ? Cue.green : Cue.teal,
                   text: "Web UI · " + addresses.joined(separator: "  ")
                         + " · \(store.webClients) viewer\(store.webClients == 1 ? "" : "s")")
-        } else if store.isRunning && !store.serveWebUI {
-            label(icon: "globe", tint: Cue.textQuaternary, text: "Web UI off")
+        } else if !store.serveWebUI {
+            label(icon: "globe", tint: Cue.textQuaternary,
+                  text: "Web UI off · the viewer's Art-Net drawer cannot connect")
         }
     }
 

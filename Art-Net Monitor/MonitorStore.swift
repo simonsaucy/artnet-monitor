@@ -91,7 +91,7 @@ final class MonitorStore {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.stop()
+                self?.shutDown()
             }
         }
     }
@@ -120,18 +120,11 @@ final class MonitorStore {
         source = newSource
         newSource.start()
         state = newSource.state
-        startWebServerIfWanted()
-        startTicker()
     }
 
     func stop() {
         source?.stop()
         source = nil
-        webServer.stop()
-        webServing = false
-        webClients = 0
-        ticker?.cancel()
-        ticker = nil
         state = .idle
         stats.packetsPerSecond = 0
         refresh()
@@ -142,10 +135,23 @@ final class MonitorStore {
     }
 
     /// Called once from the window's onAppear.
-    func startIfConfiguredForLaunch() {
-        guard UserDefaults.standard.bool(forKey: "startOnLaunch") else { return }
-        engine.log("start on launch is on — starting \(mode.title.lowercased()) mode")
-        start()
+    func prepare() {
+        startTicker()
+        startWebServerIfWanted()
+        if UserDefaults.standard.bool(forKey: "startOnLaunch") {
+            engine.log("start on launch is on — starting \(mode.title.lowercased()) mode")
+            start()
+        }
+    }
+
+    /// Shut everything down on quit.
+    func shutDown() {
+        stop()
+        webServer.stop()
+        webServing = false
+        webClients = 0
+        ticker?.cancel()
+        ticker = nil
     }
 
     // MARK: Web UI server

@@ -70,6 +70,27 @@ doesn't redraw every time a universe's channels change.
 App Sandbox is **off** on purpose (see `Art-Net Monitor.entitlements`): the FIFO
 and the AppleScript elevation both need it off.
 
+## Tests
+
+```bash
+./Tests/run-tests.sh      # quit the app first: ListenTest binds UDP 6454
+```
+
+No root, no hardware, no Xcode UI. Three checks:
+
+- **ListenTest** — UDP socket into the engine: packet counts, the ArtPoll
+  throttle, and the universe→`Net.Subnet.Uni` mapping (21 → 0.1.5, 300 → 1.2.12).
+- **PipelineTest** — the whole capture path against **real `tcpdump -x` output**.
+  `Tests/make-pcap.py` synthesises a pcap of a console broadcasting universe 21
+  plus Resolume unicasting universes 0–4 to 10.0.0.78–82; `tcpdump -r` turns it
+  into genuine text (reading a file needs no root). The test then drives the
+  actual FIFO, poll loop, hex parser and PID watchdog through a `launch` seam
+  that writes to the pipe without elevation, so everything but the AppleScript
+  prompt is exercised.
+- **WebTest** — the SSE server refuses a port already in use, and a 20-universe
+  40 fps load (the church's worst case) with the snapshot-plus-JSON cost per
+  frame measured. It sits near 1% of one core at 20 fps.
+
 ## Testing without hardware
 
 In the app: **Monitor ▸ Send Test Packets** (⇧⌘T), or the gear menu in the top
@@ -167,6 +188,10 @@ every live universe, so it fills instantly.
 
 The app shows the address to type into the drawer under the stat tiles, along
 with the connected viewer count. **Monitor ▸ Open Web UI in Browser** opens it.
+
+The server runs from launch and is independent of Start/Stop, the way the
+sidecar was: the drawer can connect before you start monitoring, and viewers
+stay connected when you stop. Turn it off under **Monitor ▸ Serve Web UI**.
 
 ### Serving your own index.html
 
