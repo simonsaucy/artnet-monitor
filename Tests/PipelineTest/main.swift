@@ -37,7 +37,7 @@ capture.stop()
 
 print("--- pipeline snapshot ---")
 print("total=\(snap.totalPackets) dmx=\(snap.dmxPackets) universes=\(snap.universes.count)")
-for u in snap.universes.sorted(by: { $0.universe < $1.universe }) {
+for u in snap.universes {
     print("  universe \(u.universe) [\(u.triple)] from \(u.sourceIP) seq=\(u.sequence) len=\(u.length) active=\(u.activeCount)")
 }
 print("--- log ---")
@@ -66,6 +66,15 @@ for n in 0...4 {
     if u.sourceIP != "10.0.0.23" { failures.append("universe \(n) source \(u.sourceIP) != 10.0.0.23") }
     if u.sequence != 11 + n { failures.append("universe \(n) seq \(u.sequence) != \(11+n)") }
 }
+// Cards must come out sorted by source then universe. Note 10.0.0.5 has to sort
+// BEFORE 10.0.0.23 — a plain string sort gets that backwards.
+let actualOrder = snap.universes.map { "\($0.sourceIP)|\($0.universe)" }
+let wantOrder = ["10.0.0.5|21",
+                 "10.0.0.23|0", "10.0.0.23|1", "10.0.0.23|2", "10.0.0.23|3", "10.0.0.23|4"]
+if actualOrder != wantOrder {
+    failures.append("order was \(actualOrder), want \(wantOrder)")
+}
+
 if !snap.log.contains(where: { $0.contains("ArtPoll") }) { failures.append("ArtPoll not logged") }
 if !snap.log.contains(where: { $0.contains("exited") }) {
     failures.append("PID watchdog never noticed the writer exiting")

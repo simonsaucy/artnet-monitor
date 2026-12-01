@@ -14,6 +14,19 @@ trap 'rm -rf "$WORK"' EXIT
 ENGINE=("$SRC/ArtNet.swift" "$SRC/CaptureEngine.swift" "$SRC/CaptureSource.swift"
         "$SRC/UDPListener.swift" "$SRC/PktapCapture.swift" "$SRC/TestPacketSender.swift")
 
+# ListenTest binds UDP 6454 and WebTest binds TCP 6455; if the app already holds
+# either, those tests fail in a way that looks like a code bug but isn't.
+busy=""
+lsof -nP -iUDP:6454 >/dev/null 2>&1 && busy="$busy UDP:6454"
+lsof -nP -iTCP:6455 -sTCP:LISTEN >/dev/null 2>&1 && busy="$busy TCP:6455"
+if [ -n "$busy" ]; then
+  echo "Ports in use:$busy"
+  echo "Quit Art-Net Monitor (or whatever holds them) and run this again —"
+  echo "macOS gives a unicast datagram on a shared port to exactly one socket,"
+  echo "so the tests would see nothing and report false failures."
+  exit 2
+fi
+
 fail=0
 run() {
   local name="$1"; shift

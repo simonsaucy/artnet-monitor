@@ -98,7 +98,6 @@ nonisolated final class CaptureEngine: @unchecked Sendable {
 
     private let lock = NSLock()
     private var universes: [String: UniverseState] = [:]
-    private var order: [String] = []          // keeps card order stable
     private var totalPackets = 0
     private var dmxPackets = 0
     private var otherSeen: [String: Double] = [:]
@@ -148,7 +147,6 @@ nonisolated final class CaptureEngine: @unchecked Sendable {
                                       subnet: dmx.subnet,
                                       uni: dmx.uni)
                 universes[key] = state
-                order.append(key)
                 let stamp = logFormatter.string(from: Date())
                 logLines.insert("\(stamp)  new universe \(dmx.universe) "
                                 + "(net \(dmx.net) / sub \(dmx.subnet) / uni \(dmx.uni)) "
@@ -208,9 +206,11 @@ nonisolated final class CaptureEngine: @unchecked Sendable {
         out.dmxPackets = dmxPackets
         out.logVersion = logVersion
         out.log = logLines
-        out.universes.reserveCapacity(order.count)
-        for key in order {
-            guard let u = universes[key] else { continue }
+        // Sorted by source, then universe: with twenty-odd universes on screen,
+        // discovery order makes a given card impossible to find, and a
+        // dictionary's own order is not stable between snapshots.
+        out.universes.reserveCapacity(universes.count)
+        for (key, u) in universes.sorted(by: { Self.isOrderedBefore($0.value, $1.value) }) {
             out.universes.append(UniverseSnapshot(id: key,
                                                   sourceIP: u.sourceIP,
                                                   universe: u.universe,
@@ -226,6 +226,27 @@ nonisolated final class CaptureEngine: @unchecked Sendable {
                                                   changedAt: u.changedAt))
         }
         return out
+    }
+
+    /// Source address first (numerically, so .9 sorts before .23), then universe.
+    private static func isOrderedBefore(_ a: UniverseState, _ b: UniverseState) -> Bool {
+        if a.sourceIP != b.sourceIP {
+            return addressKey(a.sourceIP) < addressKey(b.sourceIP)
+        }
+        return a.universe < b.universe
+    }
+
+    /// "10.0.0.23" -> 0x0A000017, so addresses sort the way people read them.
+    /// Anything that isn't dotted-quad IPv4 sorts last, by text.
+    private static func addressKey(_ address: String) -> (UInt32, String) {
+        let parts = address.split(separator: ".")
+        guard parts.count == 4 else { return (UInt32.max, address) }
+        var key: UInt32 = 0
+        for part in parts {
+            guard let octet = UInt32(part), octet < 256 else { return (UInt32.max, address) }
+            key = key << 8 | octet
+        }
+        return (key, "")
     }
 
     /// Take the non-DMX opcode events seen since the last call. Only the web UI
@@ -245,8 +266,8 @@ nonisolated final class CaptureEngine: @unchecked Sendable {
         for (key, u) in universes where now - u.lastSeen > Self.silenceTimeout {
             dropped.append(u)
             universes.removeValue(forKey: key)
-            order.removeAll { $0 == key }
         }
+        dropped.sort { Self.isOrderedBefore($0, $1) }
         if !dropped.isEmpty {
             let stamp = logFormatter.string(from: Date())
             for u in dropped {
@@ -263,7 +284,6 @@ nonisolated final class CaptureEngine: @unchecked Sendable {
     func resetCounters() {
         lock.lock()
         universes.removeAll()
-        order.removeAll()
         otherSeen.removeAll()
         pendingOther.removeAll()
         totalPackets = 0

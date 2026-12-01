@@ -41,7 +41,9 @@ also prints `Net.Subnet.Uni` (`subnet = SubUni >> 4`, `uni = SubUni & 15`).
 Universe 21 → `0.1.5`. Universe 19 → `0.1.3`. Universe 256 → `1.0.0`.
 
 Universes are keyed by `sourceIP|universe`, and one that has been silent for 10
-seconds is dropped. Non-DMX opcodes (ArtPoll, ArtPollReply, ArtSync, …) are
+seconds is dropped. Cards are sorted by source address — numerically, so
+10.0.0.5 sorts before 10.0.0.23 — and then by universe, because with twenty-odd
+cards on screen discovery order makes a given universe impossible to find. Non-DMX opcodes (ArtPoll, ArtPollReply, ArtSync, …) are
 named and logged at most once per source every 2 seconds.
 
 ## Architecture
@@ -90,6 +92,28 @@ No root, no hardware, no Xcode UI. Three checks:
 - **WebTest** — the SSE server refuses a port already in use, and a 20-universe
   40 fps load (the church's worst case) with the snapshot-plus-JSON cost per
   frame measured. It sits near 1% of one core at 20 fps.
+
+## Does this Mac cope with a full show?
+
+```bash
+node Tools/stress-test.js 20     # 20 universes x 512 channels at 40 fps
+```
+
+Loopback only, deliberately — it puts real levels on universes 0-19, which are
+the Pixel Stix universes, so it must never reach the lighting network. There is
+no host argument. Use `safe-broadcast-test.js` for anything on the wire.
+
+Measured on an M5 MacBook Pro at 800 packets/s (414 KB/s):
+
+| | |
+|---|---|
+| Packets received | 15,400 of 15,400 — **no loss**, zero full-socket-buffer drops |
+| CPU, Grid view | ~10% of one core |
+| CPU, Text view | ~14% of one core |
+| Memory | ~105 MB |
+
+Grid is the cheaper of the two: `LazyVStack` only builds the cards you can see,
+and each one is a single `Canvas` pass rather than 512 views.
 
 ## Testing without hardware
 
