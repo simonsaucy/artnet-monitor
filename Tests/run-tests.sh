@@ -47,6 +47,7 @@ python3 -I Tests/make-pcap.py "$WORK/artnet.pcap" >/dev/null
 
 EXTRA="" run ListenTest Tests/ListenTest/main.swift "${ENGINE[@]}"
 EXTRA="$WORK/tcpdump-real.txt" run PipelineTest Tests/PipelineTest/main.swift "${ENGINE[@]}"
+EXTRA="" run SequenceTest Tests/SequenceTest/main.swift "${ENGINE[@]}"
 EXTRA="" run WebTest Tests/WebTest/main.swift "$SRC/WebUIServer.swift" "${ENGINE[@]}"
 
 if [ "$fail" -eq 0 ]; then echo "ALL TESTS PASSED"; else echo "SOME TESTS FAILED"; exit 1; fi

@@ -197,6 +197,11 @@ struct ContentView: View {
             StatTile(value: "\(store.stats.universeCount)", label: "universes")
             StatTile(value: store.stats.totalPackets.formatted(.number),
                      label: "total")
+            if store.stats.missedFrames > 0 {
+                StatTile(value: store.stats.missedFrames.formatted(.number),
+                         label: "missed",
+                         tint: Cue.yellow)
+            }
         }
     }
 

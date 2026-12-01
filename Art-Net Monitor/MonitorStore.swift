@@ -300,6 +300,7 @@ final class MonitorStore {
         stats.totalPackets = snapshot.totalPackets
         stats.dmxPackets = snapshot.dmxPackets
         stats.universeCount = snapshot.universes.count
+        stats.missedFrames = snapshot.universes.reduce(0) { $0 + $1.missedFrames }
 
         if now - lastFadeTick >= 0.25 {
             lastFadeTick = now

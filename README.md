@@ -46,6 +46,25 @@ seconds is dropped. Cards are sorted by source address — numerically, so
 cards on screen discovery order makes a given universe impossible to find. Non-DMX opcodes (ArtPoll, ArtPollReply, ArtSync, …) are
 named and logged at most once per source every 2 seconds.
 
+## Dropped-frame detection
+
+Art-Net numbers each ArtDmx 1...255 per universe and wraps, so a jump means
+something between the sender and this Mac lost a frame. The app counts those:
+
+- A **missed** count per universe, shown next to the sequence in the card
+  header — yellow normally, red while a gap is less than 2 seconds old.
+- A fourth **MISSED** stat tile, which appears only when the count is non-zero,
+  so a clean rig looks exactly as it did before.
+- `missed` and `repeated` fields on every `dmx` frame and in `/health`.
+
+Repeats and out-of-order arrivals are counted separately as `repeated`: UDP is
+allowed to reorder, and that is not the same fault as a dropped frame. A sender
+that puts 0 in the sequence field has sequencing switched off, which the card
+header shows as `seq off` — no gap detection is possible in that case.
+
+This is the diagnostic for "is the network actually delivering what the console
+is sending": if a switch or an uplink is eating Art-Net, the count climbs.
+
 ## Architecture
 
 - `ArtNet.swift` — wire-format decoding. 8-byte `"Art-Net\0"` header, opcode is
@@ -89,6 +108,9 @@ No root, no hardware, no Xcode UI. Three checks:
   actual FIFO, poll loop, hex parser and PID watchdog through a `launch` seam
   that writes to the pipe without elevation, so everything but the AppleScript
   prompt is exercised.
+- **SequenceTest** — ten cases over the dropped-frame counter: clean runs,
+  single and burst losses, the 255→1 wrap with and without loss, duplicates,
+  reordering, sequencing switched off, and per-universe/per-source isolation.
 - **WebTest** — the SSE server refuses a port already in use, and a 20-universe
   40 fps load (the church's worst case) with the snapshot-plus-JSON cost per
   frame measured. It sits near 1% of one core at 20 fps.

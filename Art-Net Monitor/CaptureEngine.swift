@@ -27,6 +27,18 @@ nonisolated struct UniverseSnapshot: Identifiable, Sendable, Equatable {
     var sequence: Int
     var length: Int
     var packets: Int
+    /// Frames the sequence numbers say never arrived. Art-Net numbers ArtDmx
+    /// 1...255 per universe, so a jump means the network lost something
+    /// between the sender and this Mac.
+    var missedFrames: Int
+    /// Repeats or out-of-order arrivals, counted separately: UDP is allowed to
+    /// reorder, and that is not the same fault as a dropped frame.
+    var repeatedFrames: Int
+    /// True when the sender puts 0 in the sequence field, which Art-Net defines
+    /// as "sequencing disabled" — then gaps cannot be detected at all.
+    var sequencingDisabled: Bool
+    /// A gap in the last couple of seconds, for a transient warning in the UI.
+    var recentGap: Bool
     var values: [UInt8]       // always 512
     var activeCount: Int
     var lastChange: ChannelChange?
@@ -49,6 +61,8 @@ nonisolated struct MonitorStats: Sendable, Equatable {
     var universeCount: Int = 0
     var totalPackets: Int = 0
     var dmxPackets: Int = 0
+    /// Summed across live universes, so it falls away when a universe is dropped.
+    var missedFrames: Int = 0
 }
 
 nonisolated struct EngineSnapshot: Sendable {
@@ -82,6 +96,11 @@ nonisolated final class CaptureEngine: @unchecked Sendable {
         var sequence = 0
         var length = 0
         var packets = 0
+        var lastSequence = 0          // 0 = nothing seen yet
+        var missedFrames = 0
+        var repeatedFrames = 0
+        var sequencingDisabled = false
+        var lastGapTime: Double = 0
         var activeCount = 0
         var lastChange: ChannelChange?
         var lastSeen: Double = 0
@@ -170,6 +189,7 @@ nonisolated final class CaptureEngine: @unchecked Sendable {
             }
             if let change { state.lastChange = change }
             state.activeCount = active
+            Self.accountForSequence(dmx.sequence, state: state, now: now)
             state.sequence = dmx.sequence
             state.length = dmx.length
             state.packets += 1
@@ -199,6 +219,7 @@ nonisolated final class CaptureEngine: @unchecked Sendable {
     // MARK: Reading (main actor)
 
     func snapshot() -> EngineSnapshot {
+        let now = monotonicNow()
         lock.lock()
         defer { lock.unlock() }
         var out = EngineSnapshot()
@@ -220,12 +241,57 @@ nonisolated final class CaptureEngine: @unchecked Sendable {
                                                   sequence: u.sequence,
                                                   length: u.length,
                                                   packets: u.packets,
+                                                  missedFrames: u.missedFrames,
+                                                  repeatedFrames: u.repeatedFrames,
+                                                  sequencingDisabled: u.sequencingDisabled,
+                                                  recentGap: u.lastGapTime > 0
+                                                      && now - u.lastGapTime < Self.gapWarningWindow,
                                                   values: u.values,
                                                   activeCount: u.activeCount,
                                                   lastChange: u.lastChange,
                                                   changedAt: u.changedAt))
         }
         return out
+    }
+
+    /// How long a gap keeps the warning lit.
+    static let gapWarningWindow: Double = 2
+
+    /// Art-Net sequence numbers run 1...255 and wrap; 0 means the sender has
+    /// sequencing switched off. Compare each frame against the one we expect and
+    /// put the difference down as either lost frames or a repeat/reorder.
+    private static func accountForSequence(_ sequence: Int,
+                                           state: UniverseState,
+                                           now: Double) {
+        guard sequence != 0 else {
+            state.sequencingDisabled = true
+            return
+        }
+        state.sequencingDisabled = false
+        guard state.lastSequence != 0 else {            // first frame, nothing to compare
+            state.lastSequence = sequence
+            return
+        }
+
+        let expected = state.lastSequence >= 255 ? 1 : state.lastSequence + 1
+        guard sequence != expected else {
+            state.lastSequence = sequence
+            return
+        }
+
+        // Distance forward through the 1...255 ring.
+        let distance = (sequence - expected + 255) % 255
+        if distance < 128 {
+            state.missedFrames += distance
+            state.lastGapTime = now
+            state.lastSequence = sequence
+        } else {
+            // A long way "forward" is really a step backwards: a repeat, or a
+            // datagram that overtook its neighbour. Deliberately do NOT move
+            // lastSequence backwards — doing so makes the next in-order frame
+            // look like a fresh gap and double-counts every reorder.
+            state.repeatedFrames += 1
+        }
     }
 
     /// Source address first (numerically, so .9 sorts before .23), then universe.

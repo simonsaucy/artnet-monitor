@@ -240,7 +240,9 @@ nonisolated final class WebUIServer: @unchecked Sendable {
         var universes = "["
         for (index, u) in snapshot.universes.enumerated() {
             if index > 0 { universes += "," }
-            universes += "{\"from\":\"\(u.sourceIP)\",\"universe\":\(u.universe),\"seq\":\(u.sequence)}"
+            universes += "{\"from\":\"\(u.sourceIP)\",\"universe\":\(u.universe),"
+                       + "\"seq\":\(u.sequence),\"missed\":\(u.missedFrames),"
+                       + "\"repeated\":\(u.repeatedFrames)}"
         }
         universes += "]"
         let body = "{\"ok\":true,\"artnetPort\":\(artNetPort),"
@@ -433,7 +435,9 @@ nonisolated final class WebUIServer: @unchecked Sendable {
         channels += "]"
         return "{\"type\":\"dmx\",\"from\":\"\(u.sourceIP)\",\"universe\":\(u.universe),"
              + "\"net\":\(u.net),\"subnet\":\(u.subnet),\"uni\":\(u.uni),"
-             + "\"seq\":\(u.sequence),\"len\":\(u.length),\"channels\":\(channels)}"
+             + "\"seq\":\(u.sequence),\"len\":\(u.length),"
+             + "\"missed\":\(u.missedFrames),\"repeated\":\(u.repeatedFrames),"
+             + "\"channels\":\(channels)}"
     }
 
     /// Non-loopback IPv4 addresses, so the app can print the URL to type.

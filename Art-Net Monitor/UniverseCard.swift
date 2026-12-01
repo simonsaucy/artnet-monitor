@@ -64,10 +64,20 @@ struct UniverseCard: View {
     }
 
     private var meta: some View {
-        Text("seq \(String(format: "%03d", universe.sequence)) · \(universe.activeCount) active")
-            .font(Cue.mono(10.5))
-            .foregroundStyle(Cue.textTertiary)
-            .fixedSize()
+        HStack(spacing: 6) {
+            Text(universe.sequencingDisabled
+                 ? "seq off · \(universe.activeCount) active"
+                 : "seq \(String(format: "%03d", universe.sequence)) · \(universe.activeCount) active")
+                .foregroundStyle(Cue.textTertiary)
+            if universe.missedFrames > 0 {
+                Text("· \(universe.missedFrames) missed")
+                    .foregroundStyle(universe.recentGap ? Cue.red : Cue.yellow)
+                    .help("Frames the sequence numbers say never arrived — "
+                          + "something on the network is dropping Art-Net.")
+            }
+        }
+        .font(Cue.mono(10.5))
+        .fixedSize()
     }
 }
 
